@@ -302,7 +302,7 @@ dev = [
 
 [[package]]
 name = "dota2uid"
-version = "0.1.0a17"
+version = "0.1.0a18"
 source = { editable = "adapters/Dota2UID" }
 dependencies = [
     { name = "dota2forge-assets" },
