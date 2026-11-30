@@ -1,7 +1,7 @@
 # 隔离 Dota2UID 随包导入
 
 Category: bug-fix
-Related task: [a18 修复与发行](../../tasks/active/2026-11-30-dota2uid-gscore-import-fix.md)
+Related task: [a18 修复与发行](../../tasks/done/2026-11-30-dota2uid-gscore-import-fix.md)
 Related code: [随包引导器](../../../scripts/gscore_bundled_runtime.py)
 Related docs: [加载契约](../../../docs/subsystems/gscore-bundled-runtime.md)
 
