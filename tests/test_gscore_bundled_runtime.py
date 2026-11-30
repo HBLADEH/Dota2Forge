@@ -954,7 +954,7 @@ def test_non_bytecode_disabled_parent_imports_and_stop_reload_reuse_one_generati
     host_source = data.parent / "host_source"
     host_source.mkdir()
     (host_source / "host_cache_probe.py").write_text("value = 1\n", "utf-8")
-    child = """import asyncio, importlib, importlib.metadata, importlib.util, pathlib, sys, threading
+    child = """import asyncio, importlib.metadata, importlib.util, pathlib, sys, threading
 spec = importlib.util.spec_from_file_location('bootstrap', sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)

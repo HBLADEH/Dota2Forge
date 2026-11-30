@@ -19,9 +19,9 @@ GsCore 宿主源码、生产部署、AstrBot 发行和商店索引均由各自�
 ## 验证证据
 线上 a17 的无名路径钩子使 beartype 0.23.1 注册失败，GsCore 登录公钥接口返回 HTTP 500。临时补齐钩子名称后重启，公钥接口恢复 HTTP 200。
 
-独立 Python 3.12 ASGI 测试使用 GsCore `1d8802b` 的 HTTP tracing 与公钥处理代码、beartype 0.23.1／FastMCP 3.4.11／py-key-value-aio 0.4.6。公开 a17 ZIP 返回 HTTP 500 并复现原异常，a18 候选 ZIP 返回 HTTP 200 且通过 X25519 公钥和指纹验证。清除宿主导入缓存后，延迟加载仍使用私有源码。
+独立 Python 3.12 ASGI 测试使用 GsCore `1d8802b` 的 HTTP tracing 与公钥处理代码、beartype 0.23.1／FastMCP 3.4.11／py-key-value-aio 0.4.6。公开 a17 ZIP 返回 HTTP 500 并复现原异常，a18 冷启动、a17→a18 切换、a18 引导器回退 a17 均返回 HTTP 200 且通过 X25519 公钥和指纹验证。清除宿主导入缓存后，延迟加载仍使用私有源码。
 
-随包/包元数据相关 198 项离线测试、最终引导器 98 项测试、五个 wheel 隔离安装及 Pillow 13.0 分发 smoke 已通过。
+本地 Python 3.12 统一离线检查 2156 项通过，覆盖率门槛、五个 wheel 隔离安装及 Pillow 13.0 分发 smoke 均通过。
 
 ## 阻塞与下一步
 完成源码 CI、分发提交与预发行附件核验。生产更新和真实账号登录待验收。
