@@ -526,8 +526,7 @@ def test_activation_prepend_is_idempotent_and_requires_prepared_complete_snapsho
         ):
             monkeypatch.delitem(sys.modules, name)
     monkeypatch.setattr(sys, "path", list(sys.path))
-    monkeypatch.setattr(sys, "path_hooks", list(sys.path_hooks))
-    monkeypatch.setattr(sys, "path_importer_cache", dict(sys.path_importer_cache))
+    monkeypatch.setattr(sys, "meta_path", list(sys.meta_path))
     manager.activate()
     manager.activate()
     assert manager.state == "runtime_available" and sys.path[0] == str(generation)
@@ -902,32 +901,31 @@ def test_private_source_loader_ignores_unverified_bytecode_and_never_writes_cach
     assert not cache.exists()
 
 
-def test_private_path_hook_clears_only_its_cache_and_preserves_host_loader(tmp_path, monkeypatch):
+def test_private_source_finder_only_resolves_bundled_modules(tmp_path, monkeypatch):
     generation = tmp_path / "private"
-    generation.mkdir()
-    child = generation / "package"
-    child.mkdir()
-    outside = tmp_path / "host"
-    outside.mkdir()
-    outside_finder = object()
-    monkeypatch.setattr(sys, "path_hooks", list(sys.path_hooks))
-    monkeypatch.setattr(
-        sys,
-        "path_importer_cache",
-        {
-            str(generation): object(),
-            str(child): object(),
-            str(outside): outside_finder,
-        },
-    )
-    previous_hooks = len(sys.path_hooks)
-    runtime._install_source_hook(generation)
-    runtime._install_source_hook(generation)
-    assert len(sys.path_hooks) == previous_hooks + 1
-    assert sys.path_importer_cache == {str(outside): outside_finder}
-    assert isinstance(sys.path_hooks[0](str(child)), runtime.machinery.FileFinder)
-    with pytest.raises(ImportError):
-        sys.path_hooks[0](str(outside))
+    package = generation / "dota2forge_core"
+    package.mkdir(parents=True)
+    (package / "__init__.py").touch()
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setattr(sys, "meta_path", list(sys.meta_path))
+    hooks = tuple(sys.path_hooks)
+    previous_finders = list(sys.meta_path)
+    runtime._install_source_finder(generation)
+    runtime._install_source_finder(generation)
+    assert sys.meta_path[1:] == previous_finders
+    assert tuple(sys.path_hooks) == hooks
+    finder = sys.meta_path[0]
+    spec = finder.find_spec("dota2forge_core", None)
+    assert spec is not None and isinstance(spec.loader, runtime._ImmutableSourceLoader)
+    assert finder.find_spec("gsuid_core", None) is None
+    assert finder.find_spec("dota2forge_core.foreign", [str(tmp_path)]) is None
+    # Do not let the default finder load an unverified sourceless module.
+    (package / "missing.pyc").write_bytes(b"unverified")
+    with pytest.raises(ModuleNotFoundError) as error:
+        finder.find_spec("dota2forge_core.missing", [str(package)])
+    assert error.value.name == "dota2forge_core.missing"
+    sys.path.remove(str(generation))
+    assert finder.find_spec("dota2forge_core", None) is None
 
 
 def test_non_bytecode_disabled_parent_imports_and_stop_reload_reuse_one_generation(plugin):
@@ -935,6 +933,7 @@ def test_non_bytecode_disabled_parent_imports_and_stop_reload_reuse_one_generati
     temporary_sources = data.parent / "actual_source"
     temporary_sources.mkdir()
     real_snapshot(temporary_sources)
+    (temporary_sources / "dota2forge_core/late_probe.py").write_text("value = 18\n", "utf-8")
     for name, module in runtime.PACKAGES.items():
         files = {
             path.relative_to(temporary_sources).as_posix(): path.read_bytes()
@@ -955,7 +954,7 @@ def test_non_bytecode_disabled_parent_imports_and_stop_reload_reuse_one_generati
     host_source = data.parent / "host_source"
     host_source.mkdir()
     (host_source / "host_cache_probe.py").write_text("value = 1\n", "utf-8")
-    child = """import asyncio, importlib.util, pathlib, sys, threading
+    child = """import asyncio, importlib, importlib.metadata, importlib.util, pathlib, sys, threading
 spec = importlib.util.spec_from_file_location('bootstrap', sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
@@ -964,7 +963,9 @@ manager = module.BundledRuntime(root, data)
 generation = asyncio.run(manager.prepare())
 assert generation is not None, manager.error
 assert sys.dont_write_bytecode is False
+host_hooks = tuple(sys.path_hooks)
 manager.activate()
+assert tuple(sys.path_hooks) == host_hooks
 import dota2forge_core, dota2forge_assets, dota2forge_renderer, Dota2UID.runtime
 from importlib.resources import files
 assert files('dota2forge_renderer').joinpath('assets','v1','OFL.txt').read_bytes()
@@ -974,6 +975,12 @@ assert sys.dont_write_bytecode is False
 sys.path.insert(0, sys.argv[4])
 import host_cache_probe
 assert list(pathlib.Path(sys.argv[4]).rglob('*.pyc'))
+importlib.invalidate_caches()
+from dota2forge_core import late_probe
+assert late_probe.value == 18
+assert isinstance(late_probe.__loader__, module._ImmutableSourceLoader)
+assert all(importlib.metadata.version(name) == version
+           for name, version in manager.versions.items())
 asyncio.run(manager.close())
 replacement = module.BundledRuntime(root, data)
 assert asyncio.run(replacement.prepare()) == generation, replacement.error
@@ -981,9 +988,10 @@ replacement.activate()
 assert replacement.state == 'runtime_available'
 assert module._complete(generation, replacement._digest, threading.Event())
 assert not list(generation.rglob('__pycache__'))
-hooks = [h for h in sys.path_hooks
-         if getattr(h,'_dota2forge_generation',None)==str(generation)]
-assert len(hooks) == 1
+finders = [f for f in sys.meta_path
+           if getattr(f, '_dota2forge_generation', None) == str(generation)]
+assert len(finders) == 1
+assert tuple(sys.path_hooks) == host_hooks
 asyncio.run(replacement.close())
 """
     result = subprocess.run(
@@ -1103,6 +1111,7 @@ def module_switch(tmp_path, monkeypatch):
         SimpleNamespace(
             modules={"dota2forge_core": module},
             path=[str(old.generation), "synthetic-host"],
+            meta_path=list(sys.meta_path),
             path_hooks=list(sys.path_hooks),
             path_importer_cache={"synthetic-host": object()},
         ),
@@ -1111,28 +1120,45 @@ def module_switch(tmp_path, monkeypatch):
     return old, new, module
 
 
-def test_switch_detaches_all_late_imports_and_restores_only_project_state(module_switch):
+@pytest.mark.parametrize("legacy", [True, False])
+def test_switch_detaches_all_late_imports_and_restores_only_project_state(module_switch, legacy):
     old, new, module = module_switch
+    host_hooks = tuple(runtime.sys.path_hooks)
+    host_finders = list(runtime.sys.meta_path)
+    if legacy:
+        legacy_hook = SimpleNamespace(_dota2forge_generation=str(old.generation.resolve()))
+        runtime.sys.path_hooks.insert(0, legacy_hook)
+    else:
+        runtime._install_source_finder(old.generation.resolve())
     switch = runtime.RuntimeSwitch(old, new, "synthetic-owner", "plugins.Dota2UID")
     late = ModuleType("dota2forge_core.late")
     late.__file__ = str(old.generation / "dota2forge_core/late.py")
     runtime.sys.modules[late.__name__] = late
     host_finder = runtime.sys.path_importer_cache["synthetic-host"]
+    runtime.sys.path_importer_cache[str(old.generation)] = object()
     switch.detach()
     assert "dota2forge_core" not in runtime.sys.modules and late.__name__ not in runtime.sys.modules
+    assert tuple(runtime.sys.path_hooks) == host_hooks
+    assert runtime.sys.meta_path == host_finders
+    assert str(old.generation) not in runtime.sys.path_importer_cache
     candidate = ModuleType("dota2forge_core")
     candidate.__file__ = str(new.generation / "dota2forge_core/__init__.py")
     runtime.sys.modules[candidate.__name__] = candidate
     unrelated = ModuleType("another_plugin")
     runtime.sys.modules[unrelated.__name__] = unrelated
-    runtime.sys.path.insert(0, str(new.generation))
+    runtime._install_source_finder(new.generation.resolve())
     runtime.sys.path.append("later-host")
+    later_finder = object()
+    runtime.sys.meta_path.append(later_finder)
     switch.restore()
     assert runtime.sys.modules["dota2forge_core"] is module
     assert runtime.sys.modules[late.__name__] is late
     assert runtime.sys.modules[unrelated.__name__] is unrelated
     assert "later-host" in runtime.sys.path and str(new.generation) not in runtime.sys.path
     assert runtime.sys.path_importer_cache["synthetic-host"] is host_finder
+    assert tuple(runtime.sys.path_hooks) == host_hooks
+    assert runtime.sys.meta_path[1:] == [*host_finders, later_finder]
+    assert runtime.sys.meta_path[0]._dota2forge_generation == str(old.generation.resolve())
 
 
 @pytest.mark.parametrize("case", ["source", "lease", "contract", "consumer", "replaced"])
